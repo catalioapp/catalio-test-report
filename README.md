@@ -6,9 +6,16 @@ The step never fails your build. If Catalio is unreachable, the credential is wr
 
 ## GitHub Actions OIDC
 
-Connect the repository to Catalio first. Grant the reporting job permission to
+Before switching, ask your Catalio administrator to arrange enrollment of the
+repository, workflow filename and allowed events with Catalio. Keep the existing
+repository-scoped credential active in Catalio. Its secret is unnecessary in
+GitHub. Connecting the repository alone does not enable uploads. PR uploads
+require an active GitHub connection with pull request read access.
+
+Grant the reporting job permission to
 request an identity token and omit both credential inputs. Use a trusted job
-with jq installed. Only grant this permission to jobs whose steps you trust.
+with jq installed. Supported events are push, pull_request, merge_group,
+schedule and workflow_dispatch. Only grant this permission to jobs whose steps you trust.
 The action requests a short-lived GitHub token for `https://catalio.ai/ci`
 and sends it directly to Catalio. Fork PRs are unsupported.
 
