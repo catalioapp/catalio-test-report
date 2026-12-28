@@ -10,7 +10,7 @@ branding:
 inputs:
   client-id:
     description:
-      Client ID of a Catalio API credential scoped to this repository.
+      Omit both credentials for GitHub OIDC (requires id-token: write). Client ID of a Catalio API credential scoped to this repository.
     required: false
   client-secret:
     description: Client secret of that credential.

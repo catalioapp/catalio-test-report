@@ -59,8 +59,15 @@ if [ ${#xml_files[@]} -eq 0 ]; then
   exit 0
 fi
 
-if [ -z "${client_id}" ] || [ -z "${client_secret}" ]; then
-  log "client-id/client-secret not set; skipping ingest"
+oidc=false
+if [ -z "${client_id}${client_secret}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+  if [ "${base_url}" != https://catalio.ai ] || [[ "${ACTIONS_ID_TOKEN_REQUEST_URL}" != https://* ]]; then
+    log "OIDC requires GitHub HTTPS and https://catalio.ai; skipping ingest"
+    exit 0
+  fi
+  oidc=true
+elif [ -z "${client_id}" ] || [ -z "${client_secret}" ]; then
+  log "client-id/client-secret not set; skipping ingest (for OIDC grant id-token: write)"
   summary "Catalio: credentials not set, ${#xml_files[@]} report(s) not posted."
   exit 0
 fi
@@ -118,7 +125,7 @@ access_token() {
 
 # The secret and the bearer token go to curl through 0600 files, never as
 # arguments, which any local user can read from the process list.
-work="$(umask 077 && mktemp -d)"
+work="$(umask 077 && mktemp -d)" || exit 0
 trap 'rm -rf "${work}"' EXIT
 printf '%s' "${client_secret}" > "${work}/secret"
 
@@ -126,14 +133,26 @@ printf '%s' "${client_secret}" > "${work}/secret"
 # hold the job open.
 curl_opts=(-sS --connect-timeout 10 --max-time 120)
 
-token_http="$(
-  curl "${curl_opts[@]}" -o "${work}/token.json" -w '%{http_code}' -X POST "${base_url}/oauth/token" \
-    -H "Accept: application/json" \
-    --data-urlencode "grant_type=client_credentials" \
-    --data-urlencode "client_id=${client_id}" \
-    --data-urlencode "client_secret@${work}/secret"
-)"
-token="$(access_token "${work}/token.json")"
+if [ "${oidc}" = true ]; then
+  printf 'Authorization: Bearer %s\n' "${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" > "${work}/request-header" || exit 0
+  token_http="$(
+    curl "${curl_opts[@]}" -o "${work}/token.json" -w '%{http_code}' -G "${ACTIONS_ID_TOKEN_REQUEST_URL}" \
+      -H "@${work}/request-header" --data-urlencode 'audience=https://catalio.ai/ci'
+  )" || token_http=000
+  token=""
+  if [ "${token_http}" = 200 ]; then
+    token="$(jq -er '.value | strings | select(test("^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$"))' "${work}/token.json" 2> /dev/null)" || token=""
+  fi
+else
+  token_http="$(
+    curl "${curl_opts[@]}" -o "${work}/token.json" -w '%{http_code}' -X POST "${base_url}/oauth/token" \
+      -H "Accept: application/json" \
+      --data-urlencode "grant_type=client_credentials" \
+      --data-urlencode "client_id=${client_id}" \
+      --data-urlencode "client_secret@${work}/secret"
+  )"
+  token="$(access_token "${work}/token.json")"
+fi
 if [ -z "${token}" ]; then
   log "token exchange failed (HTTP ${token_http}); skipping ingest"
   summary "Catalio: token exchange failed (HTTP ${token_http}), ${#xml_files[@]} report(s) not posted."
