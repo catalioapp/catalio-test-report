@@ -4,7 +4,39 @@ Posts JUnit XML test results to [Catalio](https://catalio.ai), so the acceptance
 
 The step never fails your build. If Catalio is unreachable, the credential is wrong, or no report is found, it logs why and exits 0.
 
-## Setup
+## GitHub Actions OIDC
+
+Before switching, ask your Catalio administrator to arrange enrollment of the
+repository, workflow filename and allowed events with Catalio. Keep the existing
+repository-scoped credential active in Catalio. Its secret is unnecessary in
+GitHub. Connecting the repository alone does not enable uploads. PR uploads
+require an active GitHub connection with pull request read access.
+
+Grant the reporting job permission to
+request an identity token and omit both credential inputs. Use a trusted job
+with jq installed. Supported events are push, pull_request, merge_group,
+schedule and workflow_dispatch. Only grant this permission to jobs whose steps you trust.
+The action requests a short-lived GitHub token for `https://catalio.ai/ci`
+and sends it directly to Catalio. Fork PRs are unsupported.
+
+```yaml
+# Inside a job that generates JUnit reports
+permissions:
+  contents: read
+  id-token: write
+steps:
+  # ... checkout and run tests ...
+  - uses: catalioapp/catalio-test-report@v2
+    if: always()
+    with:
+      reports: reports/*.xml
+```
+
+## Existing credentials and custom URLs
+
+Supplying both inputs keeps the original flow even if OIDC is available.
+A partial credential or failed OIDC request skips reporting without changing
+the build result. OIDC requires the default Catalio URL.
 
 1. In Catalio, open **Settings → API Credentials → Create Credential**, choose the repository this workflow runs in, and copy the client ID and secret. Test results are only accepted from a credential scoped to the repository they come from.
 2. Add them to the repository as the secrets `CATALIO_CLIENT_ID` and `CATALIO_CLIENT_SECRET`.

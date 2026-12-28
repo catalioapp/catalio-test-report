@@ -170,3 +170,7 @@ run_clean() {
   [ "$(grep -c '"client_secret": "hunter2"' requests.jsonl)" -eq 1 ]
   [ "$(grep -c '"authorization": "Bearer tok"' requests.jsonl)" -eq 1 ]
 }
+
+@test "OIDC uses direct uploads and preserves explicit credentials" {
+  bash "$(dirname "${BATS_TEST_FILENAME}")/oidc.sh"
+}
