@@ -1,13 +1,29 @@
 name: Catalio Test Report
 description:
-  Post JUnit XML test results to Catalio so acceptance-criterion coverage
-  reflects what CI ran.
+  Send JUnit test results, LCOV coverage, or both to Catalio.
 author: Catalio
 branding:
   icon: check-square
   color: blue
 
 inputs:
+  mode:
+    description: 'One of junit (default), coverage or both.'
+    required: false
+    default: junit
+  report:
+    description: Path to one LCOV file for coverage or both.
+    required: false
+  flags:
+    description: Provide at least one flag for LCOV file uploads. Separate flags with spaces or newlines. Omit flags for carry-only uploads.
+    required: false
+  parts:
+    description: Total number of coverage parts across jobs. Defaults to the number of flags.
+    required: false
+  carry:
+    description: 'Set true to carry all coverage from the PR or merge group base without an LCOV file.'
+    required: false
+    default: 'false'
   client-id:
     description: >-
       Omit both credentials for GitHub OIDC (requires id-token: write). Client ID of a Catalio API credential scoped to this repository.
@@ -46,9 +62,15 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Post JUnit reports to Catalio
+    - name: Post reports to Catalio
       shell: bash
       env:
+        CATALIO_MODE: ${{ inputs.mode }}
+        CATALIO_LCOV: ${{ inputs.report }}
+        CATALIO_FLAGS: ${{ inputs.flags }}
+        CATALIO_PARTS: ${{ inputs.parts }}
+        CATALIO_CARRY: ${{ inputs.carry }}
+        CATALIO_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         CATALIO_CLIENT_ID: ${{ inputs.client-id }}
         CATALIO_CLIENT_SECRET: ${{ inputs.client-secret }}
         CATALIO_REPORTS: ${{ inputs.reports }}
@@ -57,8 +79,8 @@ runs:
         CATALIO_RUN_KEY: ${{ inputs.run-key }}
         CATALIO_API_BASE_URL: ${{ inputs.base-url }}
         # A PR's coverage joins on its head commit, not the merge commit CI builds.
-        GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        CATALIO_COMMIT: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         GITHUB_PR_NUMBER: ${{ github.event.pull_request.number }}
-        GITHUB_HEAD_REF: ${{ github.head_ref }}
+        CATALIO_BRANCH: ${{ github.head_ref || github.event.merge_group.head_ref || github.ref_name }}
         ACTION_PATH: ${{ github.action_path }}
       run: bash "${ACTION_PATH}/post.sh"

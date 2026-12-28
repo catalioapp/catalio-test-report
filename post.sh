@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# Post JUnit XML reports to Catalio's test-run ingest (POST /api/v1/test-runs).
-#
-# Observability only: this script always exits 0, so a Catalio outage, a bad
-# credential or a missing report can never turn a green build red.
-#
+# JUnit reporting is best effort. Requested coverage must succeed.
 # Configured entirely by environment (action.yml maps its inputs onto these):
 #   CATALIO_CLIENT_ID / CATALIO_CLIENT_SECRET  repository-scoped API credential
 #   CATALIO_REPORTS        whitespace-separated globs; ** recurses
@@ -30,6 +26,17 @@ base_url="${base_url:-https://catalio.ai}"
 base_url="${base_url%/}"
 client_id="${CATALIO_CLIENT_ID:-}"
 client_secret="${CATALIO_CLIENT_SECRET:-}"
+mode="${CATALIO_MODE:-junit}"
+failure=0
+case "${mode}" in
+  junit) ;;
+  coverage | both) failure=1 ;;
+  *)
+    log "mode must be junit, coverage, or both"
+    exit 1
+    ;;
+esac
+
 patterns="${CATALIO_REPORTS:-**/TEST-*.xml **/junit*.xml}"
 
 # Split on any whitespace, newlines included (a YAML `|` block puts one glob per
@@ -38,6 +45,10 @@ patterns="${CATALIO_REPORTS:-**/TEST-*.xml **/junit*.xml}"
 set -f
 read -r -a pattern_list <<< "${patterns//$'\n'/ }"
 set +f
+
+if [ "${mode}" = coverage ]; then
+  pattern_list=()
+fi
 
 declare -A seen=()
 xml_files=()
@@ -53,23 +64,23 @@ for pattern in "${pattern_list[@]}"; do
   done
 done
 
-if [ ${#xml_files[@]} -eq 0 ]; then
+if [ "${mode}" = junit ] && [ ${#xml_files[@]} -eq 0 ]; then
   log "no reports match ${patterns}; skipping ingest"
   summary "Catalio: no JUnit reports matched \`${patterns}\`."
-  exit 0
+  exit "${failure}"
 fi
 
 oidc=false
 if [ -z "${client_id}${client_secret}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
   if [ "${base_url}" != https://catalio.ai ] || [[ "${ACTIONS_ID_TOKEN_REQUEST_URL}" != https://* ]]; then
     log "OIDC requires GitHub HTTPS and https://catalio.ai; skipping ingest"
-    exit 0
+    exit "${failure}"
   fi
   oidc=true
 elif [ -z "${client_id}" ] || [ -z "${client_secret}" ]; then
   log "client-id/client-secret not set; skipping ingest (for OIDC grant id-token: write)"
   summary "Catalio: credentials not set, ${#xml_files[@]} report(s) not posted."
-  exit 0
+  exit "${failure}"
 fi
 
 # Prints the first "version" string value in a JSON or Elixir project file.
@@ -106,8 +117,8 @@ if [ -z "${pr_number}" ]; then
   pr_number="$(printf '%s' "${GITHUB_REF:-}" | sed -n 's#refs/pull/\([0-9]*\)/.*#\1#p')"
 fi
 
-commit_sha="$(printf '%s' "${GITHUB_SHA:-}" | cut -c1-40)"
-branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}"
+commit_sha="$(printf '%s' "${CATALIO_COMMIT:-${GITHUB_SHA:-}}" | cut -c1-40)"
+branch="${CATALIO_BRANCH:-${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}}"
 
 run_url=""
 if [ -n "${GITHUB_SERVER_URL:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ]; then
@@ -125,7 +136,7 @@ access_token() {
 
 # The secret and the bearer token go to curl through 0600 files, never as
 # arguments, which any local user can read from the process list.
-work="$(umask 077 && mktemp -d)" || exit 0
+work="$(umask 077 && mktemp -d)" || exit "${failure}"
 trap 'rm -rf "${work}"' EXIT
 printf '%s' "${client_secret}" > "${work}/secret"
 
@@ -134,7 +145,7 @@ printf '%s' "${client_secret}" > "${work}/secret"
 curl_opts=(-sS --connect-timeout 10 --max-time 120)
 
 if [ "${oidc}" = true ]; then
-  printf 'Authorization: Bearer %s\n' "${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" > "${work}/request-header" || exit 0
+  printf 'Authorization: Bearer %s\n' "${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" > "${work}/request-header" || exit "${failure}"
   token_http="$(
     curl "${curl_opts[@]}" -o "${work}/token.json" -w '%{http_code}' -G "${ACTIONS_ID_TOKEN_REQUEST_URL}" \
       -H "@${work}/request-header" --data-urlencode 'audience=https://catalio.ai/ci'
@@ -153,13 +164,20 @@ else
   )"
   token="$(access_token "${work}/token.json")"
 fi
-if [ -z "${token}" ]; then
+if [[ "${token_http}" != 2?? || -z "${token}" ]]; then
   log "token exchange failed (HTTP ${token_http}); skipping ingest"
   summary "Catalio: token exchange failed (HTTP ${token_http}), ${#xml_files[@]} report(s) not posted."
-  exit 0
+  exit "${failure}"
 fi
 
-printf 'Authorization: Bearer %s\n' "${token}" > "${work}/auth-header"
+printf 'Authorization: Bearer %s\n' "${token}" > "${work}/auth-header" || exit "${failure}"
+
+if [ "${mode}" != junit ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/coverage.sh" "${work}/auth-header" "${commit_sha}" "${branch}" "${pr_number}" || exit 1
+fi
+if [ "${mode}" = coverage ]; then
+  exit 0
+fi
 
 posted=0
 for xml in "${xml_files[@]}"; do
@@ -175,15 +193,15 @@ for xml in "${xml_files[@]}"; do
   http_code="$(
     curl "${curl_opts[@]}" -o /dev/null -w '%{http_code}' -X POST "${base_url}/api/v1/test-runs" \
       -H "@${work}/auth-header" \
-      -F "suite=${suite}" \
-      -F "source=github-actions" \
-      -F "repo=${GITHUB_REPOSITORY:-}" \
-      -F "external_run_id=${external_run_id}" \
-      -F "commit_sha=${commit_sha}" \
-      -F "pr_number=${pr_number}" \
-      -F "branch=${branch}" \
-      -F "external_run_url=${run_url}" \
-      -F "app_version=${app_version}" \
+      --form-string "suite=${suite}" \
+      --form-string "source=github-actions" \
+      --form-string "repo=${GITHUB_REPOSITORY:-}" \
+      --form-string "external_run_id=${external_run_id}" \
+      --form-string "commit_sha=${commit_sha}" \
+      --form-string "pr_number=${pr_number}" \
+      --form-string "branch=${branch}" \
+      --form-string "external_run_url=${run_url}" \
+      --form-string "app_version=${app_version}" \
       -F "report=@${xml}"
   )"
   log "HTTP ${http_code} for ${xml}"

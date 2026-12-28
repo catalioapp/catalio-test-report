@@ -2,7 +2,7 @@
 
 Posts JUnit XML test results to [Catalio](https://catalio.ai), so the acceptance criteria your tests cover show whether those tests ran, passed, failed or were skipped on each commit.
 
-The step never fails your build. If Catalio is unreachable, the credential is wrong, or no report is found, it logs why and exits 0.
+The default JUnit step is best effort. If Catalio is unreachable, the credential is wrong, or no report is found, it logs why and exits 0.
 
 ## GitHub Actions OIDC
 
@@ -35,8 +35,7 @@ steps:
 ## Existing credentials and custom URLs
 
 Supplying both inputs keeps the original flow even if OIDC is available.
-A partial credential or failed OIDC request skips reporting without changing
-the build result. OIDC requires the default Catalio URL.
+A partial credential or failed OIDC request skips JUnit-only reporting and fails any step requesting coverage. OIDC requires the default Catalio URL.
 
 1. In Catalio, open **Settings → API Credentials → Create Credential**, choose the repository this workflow runs in, and copy the client ID and secret. Test results are only accepted from a credential scoped to the repository they come from.
 2. Add them to the repository as the secrets `CATALIO_CLIENT_ID` and `CATALIO_CLIENT_SECRET`.
@@ -54,10 +53,35 @@ the build result. OIDC requires the default Catalio URL.
     client-secret: ${{ secrets.CATALIO_CLIENT_SECRET }}
 ```
 
+## LCOV coverage (unreleased)
+
+Use the same job permissions and enrollment as above. Pin a revision containing
+coverage support. The original v2 release only supports JUnit.
+
+```yaml
+- uses: catalioapp/catalio-test-report@<commit-sha>
+  with:
+    mode: both
+    reports: reports/*.xml
+    report: coverage/lcov.info
+    flags: unit
+```
+
+Use `mode: coverage` to skip XML discovery. In `both` mode the action authenticates
+once and uploads coverage first. A missing or invalid coverage file, failed
+authentication or rejected coverage upload fails the step. JUnit remains best
+effort. For a PR or merge group with no coverage changes, use `mode: coverage`
+and `carry: 'true'` alone to reuse the base commit's coverage.
+
 ## Inputs
 
 | Input           | Default                       | What it does                                                                                                                |
 | --------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `mode` | `junit` | Choose `junit`, `coverage` or `both`. |
+| `report` | | Path to one LCOV file. |
+| `flags` | | Provide at least one flag for LCOV file uploads. Separate flags with spaces or newlines. The file uploads once per flag. Omit flags for carry-only uploads. |
+| `parts` | Flag count | Total number of coverage uploads across jobs in this run. Use distinct flags per job. |
+| `carry` | `false` | Carry all coverage from the base. Omit report, flags and parts when true. |
 | `client-id`     |                               | Client ID of a repository-scoped Catalio API credential                                                                     |
 | `client-secret` |                               | Its secret                                                                                                                  |
 | `reports`       | `**/TEST-*.xml **/junit*.xml` | Globs for the XML files to post, separated by spaces or newlines. `node_modules`, `deps` and `_build` are skipped at any depth |
