@@ -79,7 +79,7 @@ and `carry: 'true'` alone to reuse the base commit's coverage.
 | --------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `mode` | `junit` | Choose `junit`, `coverage` or `both`. |
 | `report` | | Path to one LCOV file. |
-| `flags` | | Space or newline separated coverage flags. The same file uploads once per flag. |
+| `flags` | | Provide at least one flag for LCOV file uploads. Separate flags with spaces or newlines. The file uploads once per flag. Omit flags for carry-only uploads. |
 | `parts` | Flag count | Total number of coverage uploads across jobs in this run. Use distinct flags per job. |
 | `carry` | `false` | Carry all coverage from the base. Omit report, flags and parts when true. |
 | `client-id`     |                               | Client ID of a repository-scoped Catalio API credential                                                                     |

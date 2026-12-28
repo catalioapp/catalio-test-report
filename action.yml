@@ -15,7 +15,7 @@ inputs:
     description: Path to one LCOV file for coverage or both.
     required: false
   flags:
-    description: Space or newline separated coverage flags for this report.
+    description: Provide at least one flag for LCOV file uploads. Separate flags with spaces or newlines. Omit flags for carry-only uploads.
     required: false
   parts:
     description: Total number of coverage parts across jobs. Defaults to the number of flags.
