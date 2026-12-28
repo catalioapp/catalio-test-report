@@ -9,7 +9,7 @@ branding:
 
 inputs:
   client-id:
-    description:
+    description: >-
       Omit both credentials for GitHub OIDC (requires id-token: write). Client ID of a Catalio API credential scoped to this repository.
     required: false
   client-secret:
